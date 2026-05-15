@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "adaptive-chirplet-transform"
+version = "7.0"
+description = "Adaptive Chirplet Transform with analytic-gradient, sub-grid, and Newton sub-pixel refinement"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Alexander Vicol" }]
+keywords = [
+    "chirplet",
+    "adaptive chirplet transform",
+    "time-frequency analysis",
+    "signal processing",
+    "matching pursuit",
+    "gravitational waves",
+]
+dependencies = ["numpy>=1.20", "scipy>=1.7"]
+
+[project.optional-dependencies]
+examples = ["h5py>=3.0", "matplotlib>=3.4", "gwosc>=0.7"]
+dev = ["pytest>=7.0"]
+
+[project.urls]
+Repository = "https://gitlab.com/adaptive-chirplet-transform/adaptive-chirplet-transform"
+
+[tool.setuptools]
+packages = ["act"]
