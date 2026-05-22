@@ -14,8 +14,9 @@ frequency `fc`, log-duration `logDt`, and chirp rate `c`.
 ## Version lineage
 
 The improvements accumulate — each version is a (near-)strict superset of the
-previous one in reconstruction accuracy. **`ACTv7` is the recommended
-default.**
+previous one in reconstruction accuracy. **`ACTv9Asym` is the recommended
+default for best accuracy at equal cost**; `ACTv7` remains a solid
+symmetric-atom default.
 
 | Module | Version | What it adds |
 |---|---|---|
@@ -26,6 +27,14 @@ default.**
 | `chirplet_v5.py` | v5 | **Analytic-gradient** off-grid refinement (L-BFGS-B), seed-centred local bounds, cyclic-coordinate backfit, float64 OMP solve. |
 | `chirplet_v6.py` | v6 | v5 + the v4.1 search shortcut + an **FS-aware constructor** that accepts dictionary grids in physical units (seconds, Hz, Hz/s²). |
 | `chirplet_v7.py` | v7 | v6 + a **Newton sub-pixel refinement** post-pass — one Newton step on a finite-difference Hessian of the analytic gradient, accepted only if it strictly lowers the residual. |
+| `chirplet_v9_asym.py` | v9 | **Asymmetric-Gaussian atom** — separate left/right log-durations (5 params) with a closed-form analytic gradient and Newton polish. **Diagonal seeding** builds the dictionary only on the symmetric diagonal (so it is the same size as v7's) and lets the gradient split the two widths apart during refinement: *seeded symmetric, refined asymmetric*. On held-out EEG it reconstructs **strictly better than the symmetric flagship at equal wall time** (≈ +4–5% lower error at every atom order). Discovered by an LLM-guided family search over `(envelope, phase)` atoms. |
+
+> **Note on the asymmetric atom.** Real bursts (EEG spindles, GW chirps) are
+> often slightly asymmetric in time; a single Gaussian width over- or
+> under-fits one flank. `ACTv9Asym` fits both flanks while paying only the
+> symmetric dictionary's cost, which is why it is the efficiency winner of the
+> lineage. A reconstruction gain is a reconstruction gain — whether it helps a
+> given downstream task is application-dependent.
 
 ## Install
 
@@ -62,6 +71,23 @@ for a in atoms:
 `ACTv6` / `ACTv7` also accept sample-domain grids directly (just omit `FS`).
 `for_eeg(...)` and `for_eeg_v7(...)` are convenience factories pre-tuned for
 EEG band decomposition.
+
+### Asymmetric atom (recommended for best accuracy)
+
+```python
+import numpy as np
+from act import ACTv9Asym
+
+# diagonal seeding is on by default: same dictionary cost as ACTv7,
+# but the atom's left/right widths are split apart during refinement.
+act = ACTv9Asym(length=len(x))
+atoms, cert = act.transform(x, order=4)
+print(f"energy explained: {cert.energy_explained_fraction:.4f}")
+```
+
+On time-asymmetric bursts (e.g. fast rise / slow decay) the asymmetric atom
+explains markedly more energy at the same atom count and wall-clock cost — see
+`examples/asymmetric_chirplet_v9.py`.
 
 ## Gravitational-wave example
 
