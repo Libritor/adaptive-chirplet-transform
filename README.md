@@ -28,6 +28,9 @@ symmetric-atom default.
 | `chirplet_v6.py` | v6 | v5 + the v4.1 search shortcut + an **FS-aware constructor** that accepts dictionary grids in physical units (seconds, Hz, Hz/s²). |
 | `chirplet_v7.py` | v7 | v6 + a **Newton sub-pixel refinement** post-pass — one Newton step on a finite-difference Hessian of the analytic gradient, accepted only if it strictly lowers the residual. |
 | `chirplet_v9_asym.py` | v9 | **Asymmetric-Gaussian atom** — separate left/right log-durations (5 params) with a closed-form analytic gradient and Newton polish. **Diagonal seeding** builds the dictionary only on the symmetric diagonal (so it is the same size as v7's) and lets the gradient split the two widths apart during refinement: *seeded symmetric, refined asymmetric*. On held-out EEG it reconstructs **strictly better than the symmetric flagship at equal wall time** (≈ +4–5% lower error at every atom order). Discovered by an LLM-guided family search over `(envelope, phase)` atoms. |
+| `chirplet_v10_asym_cubic.py` / `chirplet_v10_asym_log.py` | v10 | Asymmetric envelope with a **cubic** or **logarithmic** phase law (6 params) — for chirps whose chirp rate itself evolves. |
+| `chirplet_v11_asym_log_asymchirp.py` | v11 | Asymmetric envelope + log phase + **asymmetric (piecewise) chirp rate** (7 params). |
+| `chirplet_v12_full_asym.py` | v12 | **Fully asymmetric** envelope and phase (8 params) — the top rung of the family ladder. |
 
 > **Note on the asymmetric atom.** Real bursts (EEG spindles, GW chirps) are
 > often slightly asymmetric in time; a single Gaussian width over- or
@@ -106,6 +109,23 @@ captures `R^2 = 0.75` of the whitened-strain energy, versus `R^2 = 0.35` for a
 brute-force single-chirplet template search. Running the identical ACT on a
 signal-free window quantifies overfitting — the signal-minus-noise `R^2` gap
 is the honestly-explained signal fraction.
+
+### Chirplet families: which atom for which source?
+
+`examples/gw_family_comparison.py` runs the symmetric Gaussian and the V9–V12
+families on **both** GW190521 and GW150914 under the same noise-controlled
+metric. The best family is **source-dependent**: an asymmetric *envelope* (V9)
+gives the best single-atom signal-minus-noise gap on the short, time-asymmetric
+GW190521 merger (`0.358 → 0.366`), whereas a higher-order *phase*
+(cubic/logarithmic/fully-asymmetric, V10–V12) wins on the long,
+strongly-accelerating GW150914 inspiral (single-atom `R^2 = 0.49 → 0.67`,
+gap `+34–41%`). In each case the noise control rejects the families whose
+higher `R^2` is merely fitted detector noise.
+
+```bash
+python examples/gw_family_comparison.py          # both events
+python examples/gw_family_comparison.py 190521   # one event
+```
 
 ## Tests
 

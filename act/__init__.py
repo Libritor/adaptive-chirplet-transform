@@ -22,6 +22,17 @@ Version lineage
                               polish and *diagonal seeding*: seeded symmetric,
                               refined asymmetric, so it costs a v7-sized
                               dictionary but reconstructs strictly better.
+* ``chirplet_v10_asym_cubic`` / ``..._log`` v10 -- asymmetric envelope with a
+                              **cubic** or **logarithmic** phase law (6 params).
+* ``chirplet_v11_asym_log_asymchirp`` v11 -- asymmetric envelope + log phase +
+                              asymmetric (piecewise) chirp rate (7 params).
+* ``chirplet_v12_full_asym`` v12 -- fully asymmetric envelope and phase
+                              (8 params). v10--v12 are higher rungs of the
+                              family ladder; on gravitational-wave strain the
+                              best family is source-dependent (an asymmetric
+                              *envelope* for the GW190521 merger, a higher-order
+                              *phase* for the GW150914 inspiral) -- see
+                              ``examples/gw_family_comparison.py``.
 
 For the best accuracy at equal cost use :class:`ACTv9Asym` (diagonal seeding on
 by default). :class:`ACTv7` remains a solid symmetric-atom default. See the
@@ -42,8 +53,12 @@ from .chirplet_v5 import ACTv5
 from .chirplet_v6 import ACTv6, for_eeg
 from .chirplet_v7 import ACTv7, for_eeg_v7
 from .chirplet_v9_asym import ACTv9Asym
+from .chirplet_v10_asym_cubic import ACTv10AsymCubic
+from .chirplet_v10_asym_log import ACTv10AsymLog
+from .chirplet_v11_asym_log_asymchirp import ACTv11AsymLogAsymChirp
+from .chirplet_v12_full_asym import ACTv12FullAsym
 
-__version__ = "9.0"
+__version__ = "12.0"
 
 __all__ = [
     "ACT",
@@ -61,6 +76,10 @@ __all__ = [
     "ACTv6",
     "ACTv7",
     "ACTv9Asym",
+    "ACTv10AsymCubic",
+    "ACTv10AsymLog",
+    "ACTv11AsymLogAsymChirp",
+    "ACTv12FullAsym",
     "for_eeg",
     "for_eeg_v7",
 ]
