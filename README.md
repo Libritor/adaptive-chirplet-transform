@@ -31,6 +31,7 @@ symmetric-atom default.
 | `chirplet_v10_asym_cubic.py` / `chirplet_v10_asym_log.py` | v10 | Asymmetric envelope with a **cubic** or **logarithmic** phase law (6 params) — for chirps whose chirp rate itself evolves. |
 | `chirplet_v11_asym_log_asymchirp.py` | v11 | Asymmetric envelope + log phase + **asymmetric (piecewise) chirp rate** (7 params). |
 | `chirplet_v12_full_asym.py` | v12 | **Fully asymmetric** envelope and phase (8 params) — the top rung of the family ladder. |
+| `chirplet_v13_skew.py` | v13 | **Experimental — skew-normal Gaussian envelope** (5 params: `tc, fc, logDt, skew, c`). A *smooth* onset/decay asymmetry — `Gaussian × (1+erf(skew·d/√2·Dt))` — rather than v9's hard two-width kink; reduces exactly to F0 at `skew=0`. See the note below. |
 
 > **Note on the asymmetric atom.** Real bursts (EEG spindles, GW chirps) are
 > often slightly asymmetric in time; a single Gaussian width over- or
@@ -38,6 +39,22 @@ symmetric-atom default.
 > symmetric dictionary's cost, which is why it is the efficiency winner of the
 > lineage. A reconstruction gain is a reconstruction gain — whether it helps a
 > given downstream task is application-dependent.
+
+> **Note on `ACTv13Skew` (experimental).** This atom was discovered by a
+> *multi-model LLM-guided family search* — Anthropic Claude Fable 5 and Google
+> Gemini acting as the proposer/reasoner (the OpenAI leg was quota-blocked at
+> run time), extending the paper's closed 30-family grammar with new envelope
+> primitives and gating every candidate through the identical OMP pipeline. The
+> smooth skew-normal envelope beats the asymmetric Gaussian **at matched
+> parameter count for every phase law** on a controlled *synthetic* burst bank
+> (+2% to +9.5% lower reconstruction error at order 16; the win is largest with
+> a logarithmic phase). **This has not yet been confirmed on the real held-out
+> EEG that the `ACTv9Asym` result rests on**, so `ACTv13Skew` is a *candidate*
+> atom, not a validated successor to v9–v12. It also refines with a numerical
+> (not yet analytic) gradient, so it is slower per OMP run than the flagship
+> engine — use it where reconstruction quality, not latency, is the budget. To
+> promote it: replicate on real EEG with the paper's Wilcoxon protocol and add a
+> closed-form analytic gradient + Newton polish (as `ACTv9Asym` has).
 
 ## Install
 

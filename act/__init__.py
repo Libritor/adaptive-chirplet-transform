@@ -33,6 +33,18 @@ Version lineage
                               *envelope* for the GW190521 merger, a higher-order
                               *phase* for the GW150914 inspiral) -- see
                               ``examples/gw_family_comparison.py``.
+* ``chirplet_v13_skew`` v13 -- **EXPERIMENTAL.** A smooth **skew-normal**
+                              Gaussian envelope (5 params: tc, fc, logDt, skew,
+                              c) -- a continuous onset/decay asymmetry, vs
+                              v9's hard two-width kink. Discovered by a
+                              multi-model LLM-guided family search (Claude
+                              Fable 5 + Gemini as proposer). On a *synthetic*
+                              burst bank it beats the asymmetric Gaussian at
+                              matched parameter count for every phase law
+                              (+2--9.5% lower reconstruction error); real-EEG
+                              confirmation with the paper's protocol is pending,
+                              so treat it as a candidate atom, not a validated
+                              successor to v9--v12.
 
 For the best accuracy at equal cost use :class:`ACTv9Asym` (diagonal seeding on
 by default). :class:`ACTv7` remains a solid symmetric-atom default. See the
@@ -57,8 +69,9 @@ from .chirplet_v10_asym_cubic import ACTv10AsymCubic
 from .chirplet_v10_asym_log import ACTv10AsymLog
 from .chirplet_v11_asym_log_asymchirp import ACTv11AsymLogAsymChirp
 from .chirplet_v12_full_asym import ACTv12FullAsym
+from .chirplet_v13_skew import ACTv13Skew, skew_make_atom
 
-__version__ = "12.0"
+__version__ = "13.0"
 
 __all__ = [
     "ACT",
@@ -80,6 +93,8 @@ __all__ = [
     "ACTv10AsymLog",
     "ACTv11AsymLogAsymChirp",
     "ACTv12FullAsym",
+    "ACTv13Skew",
+    "skew_make_atom",
     "for_eeg",
     "for_eeg_v7",
 ]
