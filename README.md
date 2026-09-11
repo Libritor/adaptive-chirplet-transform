@@ -15,8 +15,10 @@ frequency `fc`, log-duration `logDt`, and chirp rate `c`.
 
 The improvements accumulate — each version is a (near-)strict superset of the
 previous one in reconstruction accuracy. **`ACTv9Asym` is the recommended
-default for best accuracy at equal cost**; `ACTv7` remains a solid
-symmetric-atom default.
+default for best accuracy at the symmetric dictionary's cost**; on real EEG,
+**`ACTv14Skew(diagonal_seed=False)` reconstructs best in the lineage** at about
+1.4× that cost (see *Real-EEG replication of the skew atom*); `ACTv7` remains a
+solid symmetric-atom default.
 
 | Module | Version | What it adds |
 |---|---|---|
@@ -31,7 +33,8 @@ symmetric-atom default.
 | `chirplet_v10_asym_cubic.py` / `chirplet_v10_asym_log.py` | v10 | Asymmetric envelope with a **cubic** or **logarithmic** phase law (6 params) — for chirps whose chirp rate itself evolves. |
 | `chirplet_v11_asym_log_asymchirp.py` | v11 | Asymmetric envelope + log phase + **asymmetric (piecewise) chirp rate** (7 params). |
 | `chirplet_v12_full_asym.py` | v12 | **Fully asymmetric** envelope and phase (8 params) — the top rung of the family ladder. |
-| `chirplet_v13_skew.py` | v13 | **Experimental — skew-normal Gaussian envelope** (5 params: `tc, fc, logDt, skew, c`). A *smooth* onset/decay asymmetry — `Gaussian × (1+erf(skew·d/√2·Dt))` — rather than v9's hard two-width kink; reduces exactly to F0 at `skew=0`. See the note below. |
+| `chirplet_v13_skew.py` | v13 | **Skew-normal Gaussian envelope** (5 params: `tc, fc, logDt, skew, c`). A *smooth* onset/decay asymmetry — `Gaussian × (1+erf(skew·d/√2·Dt))` — rather than v9's hard two-width kink; reduces exactly to F0 at `skew=0`. Numerical-gradient reference engine (its refine was a no-op in the first release — fixed; see the note below). |
+| `chirplet_v14_skew_analytic.py` | v14 | **The skew-normal atom with the flagship engine** — closed-form analytic gradient (finite-difference gated), Newton polish, and diagonal seeding (seeded symmetric at `skew=0`, refined skew; v7-sized dictionary). Same atom as v13, so `skew=0` is still F0 bit-for-bit. `diagonal_seed=False` seeds the full skew grid (5× the dictionary) and is the best reconstruction in the lineage on real EEG — see *Real-EEG replication of the skew atom*. |
 
 > **Note on the asymmetric atom.** Real bursts (EEG spindles, GW chirps) are
 > often slightly asymmetric in time; a single Gaussian width over- or
@@ -40,21 +43,80 @@ symmetric-atom default.
 > lineage. A reconstruction gain is a reconstruction gain — whether it helps a
 > given downstream task is application-dependent.
 
-> **Note on `ACTv13Skew` (experimental).** This atom was discovered by a
+> **Note on the skew-normal atom (v13 → v14).** The atom was discovered by a
 > *multi-model LLM-guided family search* — Anthropic Claude Fable 5 and Google
-> Gemini acting as the proposer/reasoner (the OpenAI leg was quota-blocked at
-> run time), extending the paper's closed 30-family grammar with new envelope
-> primitives and gating every candidate through the identical OMP pipeline. The
-> smooth skew-normal envelope beats the asymmetric Gaussian **at matched
-> parameter count for every phase law** on a controlled *synthetic* burst bank
-> (+2% to +9.5% lower reconstruction error at order 16; the win is largest with
-> a logarithmic phase). **This has not yet been confirmed on the real held-out
-> EEG that the `ACTv9Asym` result rests on**, so `ACTv13Skew` is a *candidate*
-> atom, not a validated successor to v9–v12. It also refines with a numerical
-> (not yet analytic) gradient, so it is slower per OMP run than the flagship
-> engine — use it where reconstruction quality, not latency, is the budget. To
-> promote it: replicate on real EEG with the paper's Wilcoxon protocol and add a
-> closed-form analytic gradient + Newton polish (as `ACTv9Asym` has).
+> Gemini acting as the proposer/reasoner — extending the paper's closed
+> 30-family grammar with new envelope primitives, on a controlled *synthetic*
+> burst bank. Two things were wrong with the first `ACTv13Skew` release and
+> both are now fixed and measured: its numerical refine never moved an atom off
+> its dictionary seed (scipy's default finite-difference step is below the
+> float32 atom's noise floor — `test_numerical_refine_actually_refines` pins the
+> fix), and it had no analytic gradient. `ACTv14Skew` adds the analytic
+> gradient, Newton polish and diagonal seeding, and the section below reports
+> what the atom actually does on real held-out EEG. The short version: the
+> gradient is load-bearing, the skew atom ties the asymmetric Gaussian at equal
+> seeds, and seeding the skew grid is what makes it the best engine here.
+
+## Real-EEG replication of the skew atom
+
+`examples/muse_eeg_skew_replication.py` is the promotion gate the v13 note asked
+for. It takes a directory of Muse CSV recordings (Muse-2 / Muse-S, four raw
+channels, 256 Hz nominal), cuts 512-sample epochs that pass a timestamp-
+contiguity and ADC-rail gate (Bluetooth packet loss varies per recording), and
+runs every engine on the *same* real-signal OMP path, same grids, same orders,
+with a paired Wilcoxon test against the symmetric flagship F0 (`ACTv7`). The
+protocol and decision rule were fixed before the first run and are in the
+script's docstring; the committed record is
+`examples/muse_eeg_skew_replication_results.json`. Run on 2026-09-11: **157
+held-out epochs from 18 recordings of 3 participants** (private data, reported
+by content hash; the script re-runs on any Muse CSV directory).
+
+Mean reconstruction error per epoch (relative residual norm, lower is better)
+and mean wall seconds, at the headline order 16:
+
+| Engine | dictionary | error | vs F0 | vs `ACTv9Asym` | wall |
+|---|---|---|---|---|---|
+| F0 `ACTv7` (matched grids) | 1584 | 0.620 | — | +2.4% | 1.15 s |
+| `ACTv9Asym` (diagonal seed) | 1584 | 0.608 | −2.4% (p = 7e−12) | — | 1.41 s |
+| `ACTv9Asym(diagonal_seed=False)` | 6336 | 0.603 | −3.0% (p = 3e−11) | −0.6% | 1.84 s |
+| `ACTv13Skew` (numerical gradient, fixed) | 7920 | 0.624 | +1.7% (p = 0.85) | +4.7% | 6.76 s |
+| `ACTv14Skew` (diagonal seed) | 1584 | 0.607 | −2.2% (p = 2e−11) | +0.4% (p = 0.88) | 1.44 s |
+| `ACTv14Skew(diagonal_seed=False)` | 7920 | **0.563** | **−8.4%** (p = 3e−17) | **−5.7%** (p = 5e−5) | 1.62 s |
+
+Across orders 8 / 16 / 24 / 32 the full-grid `ACTv14Skew` is 6.5 / 8.4 / 8.7 /
+9.0 % below F0 (72–92 % of epochs improved) and 5.0 / 5.2 / 4.4 / 3.0 % below
+the asymmetric atom seeded on *its* full width grid (p ≤ 0.015), at 0.86–0.90×
+that engine's wall time.
+
+What the numbers say, in order of confidence:
+
+1. **The analytic gradient is load-bearing.** Same atom, same 7920-atom
+   dictionary: refined numerically (v13) the error is 12–17 % higher than
+   refined analytically (v14), at 3.5–4.6× the wall time. (The pre-fix v13,
+   which never refined, was 20–35 % *worse than F0*.)
+2. **At equal seeds the skew atom ties the asymmetric Gaussian.** Diagonal-
+   seeded `ACTv14Skew` vs `ACTv9Asym`: |difference| < 0.8 %, p ≥ 0.18 at every
+   order. The synthetic-bank claim that skew beats asym at matched parameter
+   count did **not** replicate at equal dictionary.
+3. **Seeding the skew grid is what wins.** Full-grid `ACTv14Skew` beats every
+   engine in the lineage at every order, including the asymmetric atom on its
+   own full grid, and is faster than that one.
+4. **Not a certified bar win.** Against the discovery pipeline's six-point
+   held-out acceptance bar (≥3 % mean gain at every order, ≥70 % of epochs
+   improved, no epoch regressed >15 %, Wilcoxon p < 0.01, wall ≤ 2× F0, positive
+   at all orders) the full-grid `ACTv14Skew` passes five points and fails one:
+   the worst single epoch regressed 16.9 % / 35.3 % vs F0 at orders 16 / 24. No
+   engine in the lineage passes the bar on this data (`ACTv9Asym` fails the 3 %
+   and no-regression clauses too), so the result is reported as an improvement
+   with a stated failure mode, not as a validated successor.
+
+Reproduce on your own recordings:
+
+```bash
+python examples/muse_eeg_skew_replication.py --data /path/to/muse_csvs          # full protocol
+python examples/muse_eeg_skew_replication.py --data /path/to/muse_csvs --quick  # smoke run
+python examples/skew_chirplet_v14.py                                            # one burst, four engines
+```
 
 ## Install
 

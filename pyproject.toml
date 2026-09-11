@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "adaptive-chirplet-transform"
-version = "7.0"
-description = "Adaptive Chirplet Transform with analytic-gradient, sub-grid, and Newton sub-pixel refinement"
+version = "14.0"
+description = "Adaptive Chirplet Transform: analytic-gradient, Newton-polished symmetric, asymmetric and skew-normal chirplet atoms"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
