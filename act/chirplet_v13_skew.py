@@ -31,12 +31,17 @@ with the paper's Wilcoxon protocol, not a validated successor to v9-v12.
 
 Engineering note: refinement here is bound-constrained L-BFGS-B with a
 *numerical* gradient (correct by construction; only ``skew_make_atom`` is
-needed). A closed-form analytic gradient + Newton polish -- the optimisation
-that makes ``ACTv9Asym`` competitive on wall time -- is deliberately left as
-future work so that the atom's accuracy can be trusted without a hand-derived
-gradient. As a result ACTv13Skew is slower per OMP run than the flagship
-symmetric engine; use it where reconstruction quality, not latency, is the
-budget.
+needed). The closed-form analytic gradient + Newton polish live in
+``chirplet_v14_skew_analytic.ACTv14Skew`` (same atom, flagship engine).
+
+FIX (2026-09-11). The first release of this module never refined an atom:
+the cost was computed from the complex64 atom and scipy's default finite-
+difference step (1e-8) sits below float32's noise floor, so L-BFGS-B saw a
+noise gradient and returned every dictionary seed unchanged -- the
+transform was silently a raw-dictionary decomposition. ``_refine`` now uses
+a float64 cost and ``FD_EPS = 1e-6``; ``tests/test_chirplet_v13_skew.py``
+pins that a refine moves off its seed and lowers the cost. Any v13 number
+produced before this fix measured un-refined seeds, not the atom.
 """
 
 from __future__ import annotations
@@ -52,6 +57,7 @@ from .chirplet_v3 import ChirpletAtomV3, DecompositionCertificate
 
 SKEW_PARAM_NAMES = ("tc", "fc", "logDt", "skew", "c")
 _N_PARAMS = 5
+FD_EPS = 1e-6      # finite-difference step for the numerical refine (see ACTv13Skew._refine)
 
 
 # ===========================================================================
@@ -113,6 +119,7 @@ class ACTv13Skew:
         self.backfit = backfit
         self.backfit_passes = backfit_passes
         self.refine_maxiter = refine_maxiter
+        self.FD_EPS = FD_EPS
         self._infos = (tc_info, fc_info, logDt_info, skew_info, c_info)
         self._grid_steps = tuple(float(info[2]) for info in self._infos)
         self.dict_atoms, self.dict_params = self._build_dictionary()
@@ -148,13 +155,23 @@ class ACTv13Skew:
     # ---- L-BFGS-B refine (numerical gradient; needs only skew_make_atom) ---
     def _refine(self, seed, residue):
         length = self.length
+        res_c = residue.astype(np.complex128, copy=False)
 
         def cost(p):
-            atom = skew_make_atom(*p, length=length)
-            return -abs(complex(atom.conj() @ residue))
+            atom = skew_make_atom(*p, length=length).astype(np.complex128)
+            return -abs(complex(atom.conj() @ res_c))
 
-        res = minimize(cost, seed, method="L-BFGS-B", bounds=self._bounds(seed),
-                       options={"maxiter": self.refine_maxiter, "ftol": 1e-10})
+        # FD_EPS matters. ``skew_make_atom`` returns a complex64 atom, so the cost carries
+        # ~1e-7 relative noise; scipy's default finite-difference step (1e-8) is below
+        # that floor, the gradient it estimates is noise, and L-BFGS-B terminates at the
+        # seed after two iterations -- which is exactly what shipped in the first v13
+        # release: no atom ever left its dictionary seed (tests/test_chirplet_v13_skew.py
+        # ``test_numerical_refine_actually_refines`` pins the fix). 1e-6 sits safely above
+        # the float32 floor and below the parameter scales.
+        res = minimize(cost, np.asarray(seed, dtype=np.float64), method="L-BFGS-B",
+                       bounds=self._bounds(seed),
+                       options={"maxiter": self.refine_maxiter, "ftol": 1e-10,
+                                "eps": self.FD_EPS})
         return res.x
 
     # ---- real-signal OMP residual (Re,-Im basis, cf. ACTv9Asym) -----------

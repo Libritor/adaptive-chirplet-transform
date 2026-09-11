@@ -62,8 +62,26 @@ def test_skew_parameter_is_used():
         "skew stayed ~0 on a strongly asymmetric burst"
 
 
+def test_numerical_refine_actually_refines():
+    """REGRESSION. The first v13 release computed its refine cost from a complex64 atom
+    and left scipy's finite-difference step at the default 1e-8 -- below float32's noise
+    floor -- so L-BFGS-B saw a noise gradient and returned every seed UNCHANGED. The
+    transform was silently a raw-dictionary decomposition. The refine must move off a
+    dictionary seed and lower the cost by a margin no noise gradient could produce."""
+    x = _asym_burst(rise=12.0, decay=60.0, f0=0.12, chirp=0.0)
+    res = x.astype(np.complex64)
+    act = ACTv13Skew(length=len(x))
+    seed = act.dict_params[act._search(res)].copy()
+    refined = act._refine(seed, res)
+    c_seed = -abs(complex(skew_make_atom(*seed, length=len(x)).conj() @ res))
+    c_ref = -abs(complex(skew_make_atom(*refined, length=len(x)).conj() @ res))
+    assert float(np.max(np.abs(refined - seed))) > 1e-3, "refine returned the seed unchanged"
+    assert c_ref < c_seed - 0.05, f"refine barely moved the cost: {c_seed:.4f} -> {c_ref:.4f}"
+
+
 if __name__ == "__main__":
     test_skew_zero_reduces_to_f0()
+    test_numerical_refine_actually_refines()
     test_atoms_unit_norm_and_finite()
     test_transform_runs_and_reduces_residual()
     test_skew_parameter_is_used()
