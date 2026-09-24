@@ -160,3 +160,20 @@ if __name__ == "__main__":
     test_newton_polish_never_worsens_cost()
     test_diagonal_seed_is_symmetric_dictionary_size_and_transform_runs()
     print("all ACTv14Skew tests passed")
+
+
+def test_numerical_path_takes_its_finite_difference_step_from_the_constructor():
+    """The paper's skew-nd* engine is the numerical path with h=1e-4; the step is a
+    constructor argument so a replication can name it, and the default stays FD_EPS."""
+    from act.chirplet_v13_skew import FD_EPS
+    default = ACTv14Skew(length=128, tc_info=(0, 128, 16), analytic_grad=False, newton=False)
+    named = ACTv14Skew(length=128, tc_info=(0, 128, 16), analytic_grad=False, newton=False,
+                       fd_eps=1e-4)
+    assert default.fd_eps == FD_EPS
+    assert named.fd_eps == 1e-4
+    rng = np.random.default_rng(3)
+    x = rng.standard_normal(128)
+    x = x / np.linalg.norm(x)
+    _, c_default = default.transform(x, order=2)
+    _, c_named = named.transform(x, order=2)
+    assert np.isfinite(c_default.reconstruction_error) and np.isfinite(c_named.reconstruction_error)

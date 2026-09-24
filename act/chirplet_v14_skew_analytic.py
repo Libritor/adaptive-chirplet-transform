@@ -193,9 +193,13 @@ class ACTv14Skew:
         refine_maxiter: int = 80,
         newton_max_step_cells: float = 0.5,
         diagonal_seed: bool = True,
+        fd_eps: float | None = None,
     ) -> None:
         self.length = int(length)
         self.analytic_grad = analytic_grad
+        # finite-difference step of the numerical path (analytic_grad=False); the library
+        # default is chirplet_v13_skew.FD_EPS, the smallest step above the float32 floor
+        self.fd_eps = float(FD_EPS if fd_eps is None else fd_eps)
         self.newton = newton
         self.backfit = backfit
         self.backfit_passes = backfit_passes
@@ -259,7 +263,7 @@ class ACTv14Skew:
             out = minimize(cost, np.asarray(seed, dtype=np.float64),
                            method="L-BFGS-B", bounds=bounds,
                            options={"maxiter": self.refine_maxiter, "ftol": 1e-10,
-                                    "eps": FD_EPS})
+                                    "eps": self.fd_eps})
         params = np.asarray(out.x, dtype=np.float64)
         if self.newton:
             self._newton_attempts += 1
