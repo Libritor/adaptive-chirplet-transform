@@ -1,0 +1,170 @@
+% ICASSP 2027 submission (spconf.sty). Build: pdflatex + bibtex + pdflatex x2 (MiKTeX or Overleaf),
+% or tectonic -X compile main.tex. Every number quoted in the text is a macro from
+% numbers.tex, and Table 1 is table_main.tex; both are regenerated from the committed
+% result files by analysis/make_paper.py.
+\documentclass{article}
+\usepackage{spconf,amsmath,amssymb,graphicx,booktabs,url}
+\usepackage{mathptmx}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{figures/}}
+\input{numbers.tex}
+\newtheorem{proposition}{Proposition}
+\newcommand{\re}{\operatorname{Re}}
+\newcommand{\ip}[2]{\langle #1,#2\rangle}
+
+\title{SEEDED SYMMETRIC, REFINED ASYMMETRIC: RICHER CHIRPLET ATOMS AND\\EXACT GRADIENTS FOR IMPROVED EEG AND GRAVITATIONAL-WAVE RECONSTRUCTION}
+
+\name{Alexander Vicol, Steve Mann}
+\address{Department of Electrical and Computer Engineering, University of Toronto, Toronto, Canada}
+
+\begin{document}
+\ninept
+\maketitle
+
+\begin{abstract}
+The adaptive chirplet transform (ACT) represents a signal as a few Gaussian-windowed chirps, picked from a dictionary by matching pursuit and refined off-grid. We present ACTv14Skew, a chirplet with a skew-normal envelope, an exact gradient and a Newton polish, and a seeding principle that lets any richer atom use the classical dictionary at unchanged scan cost: seeded at its neutral, symmetric setting, the new shape parameter is decoupled at the seed from frequency, chirp rate and width, and its gradient is a temporal moment of the residual. On three held-out EEG sets (\nEpochsA{}, \nEpochsB{} and \nEpochsC{} epochs, including PhysioNet EEGMMIDB) ACTv14Skew lowers reconstruction error against a strong symmetric baseline on every set ($\dvFourteenSixteenA$, $\dvFourteenSixteenB$ and $\dvFourteenSixteenC$\% at $1.3\times$ its cost) and reaches $\dvFourteenFullSixteenA$\% on its own skew grid; on the identical dictionary it is $\gainvFourteenvsRefSixteenC$--$\gainvFourteenvsRefSixteenB$\% more accurate than the reference open-source ACT. The exact gradient makes this possible: numerical refinement of the same atom is $\numSlowLoAll$--$\numSlowHiAll\times$ slower and $\numWorseLoAll$--$\numWorseHiAll$\% worse, and we show why it fails silently on float32 atoms and why the reference implementation's refinement rarely leaves its seed. The same noise-controlled rule selects the atom family on LIGO strain, where one refined chirplet captures $\gwFactor\times$ the energy of a template-bank chirplet.
+\end{abstract}
+
+\begin{keywords}
+adaptive chirplet transform, matching pursuit, atom design, analytic gradient, EEG
+\end{keywords}
+
+\section{Introduction}
+\label{sec:intro}
+The chirplet transform correlates a signal with windowed chirps, and the adaptive chirplet transform (ACT) picks a few of them greedily \cite{mann1991chirplet,mann1992adaptive,mann1995chirplet,bultan1999}. Three decades of work refined the search (matching pursuit \cite{mallat1993mp}, its orthogonal variant \cite{pati1993omp}, multiscale chirp dictionaries \cite{gribonval2001}, off-grid refinement by bound-constrained quasi-Newton descent \cite{byrd1995lbfgsb}) while the atom stayed a symmetric Gaussian with a quadratic phase. The reference open-source implementation \cite{kumar2024act,kumar2026act}, which follows Cui and Wong's matching-pursuit ACT \cite{cui2006act} and from which our lineage started, is the baseline every engine below is measured against. Asymmetric envelopes are known to matter: Demirli and Saniie's asymmetric Gaussian chirplet fits ultrasonic echoes better than the symmetric one \cite{demirli2010agcm,demirli2014agcm}, and Bo\ss mann and Ma built an asymmetric chirplet transform for seismic data \cite{bossmann2015act}. Both estimate their parameters per echo by nonlinear least squares. In an LLM-guided search over 30 envelope--phase families on scalp EEG we found the same envelope, engineered it with a closed-form gradient and a \emph{diagonal seeding} trick, and climbed a ladder of 5--8 parameter atoms \cite{vicol2026mersivity}.
+
+That trick raises a question this paper answers: \emph{when} can a richer atom be searched on the classical dictionary, and \emph{what} does the refinement then do? Our contributions are:
+(i) a neutral-seed principle with three propositions: the dictionary and scan cost are unchanged, refinement is monotone, and at the seed the new shape direction is norm-neutral and orthogonal to $f_c$, $c$ and $\log\Delta t$, with a cost gradient equal to a temporal moment of the matched residual (Sec.~\ref{sec:seed});
+(ii) a smooth skew-normal chirplet \cite{azzalini1985} with an analytic gradient and Newton polish, released as ACTv14Skew \cite{actcode}, and an analysis of why finite-difference refinement of float32 atoms fails silently (Sec.~\ref{sec:skew});
+(iii) a pre-registered replication on three disjoint held-out EEG sets, including a public one \cite{schalk2004bci2000,goldberger2000physionet}, that separates the atom, the seeding and the engine and measures all three against the reference implementation on the identical dictionary (Sec.~\ref{sec:exp});
+(iv) the same noise-controlled rule applied to LIGO strain \cite{vicol2026gw}.
+The code, all seven engines and the replication scripts are open \cite{actcode}.
+
+\section{The transform and its engine}
+\label{sec:act}
+Write $d=t-t_c$ for $t=0,\dots,L-1$. A chirplet family is
+\begin{equation}
+\psi_{\theta}(t)=\frac{A_\theta(t)}{\|A_\theta\|},\qquad
+A_\theta(t)=e(d;\eta)\,\exp\!\Big(j\tfrac{2\pi}{L}(c\,d^2+f_c\,d)\Big),
+\label{eq:atom}
+\end{equation}
+with an envelope $e(\cdot;\eta)$ and parameters $\theta=(t_c,f_c,\log\Delta t,c,\eta)$; the classical atom has $e=g(d)=\exp(-d^2/2\Delta t^2)$ and no $\eta$. Orthogonal matching pursuit (OMP) scans a dictionary $\mathcal D=\{\psi_\theta:\theta\in G\}$ on a parameter grid $G$ for the atom most correlated with the residual $r$, then refines that atom off-grid by minimising
+\begin{equation}
+C(\theta)=-\,|Z(\theta)|,\qquad Z(\theta)=\ip{\psi_\theta}{r},\qquad \ip{a}{b}=\textstyle\sum_t\overline{a(t)}\,b(t),
+\label{eq:cost}
+\end{equation}
+with L-BFGS-B in a box of $\pm2$ grid cells around the seed \cite{byrd1995lbfgsb}, re-fits all coefficients by least squares, and repeats. Our engine \cite{actcode} adds a Newton step on a finite-difference Hessian of the analytic gradient, accepted only if it lowers $C$, and a cyclic back-fit. For any envelope the gradient follows one chain rule: with $N=\|A_\theta\|$, $\partial_k N=\re\ip{A_\theta}{\partial_k A_\theta}/N$,
+\begin{equation}
+\partial_k\psi_\theta=\frac{\partial_kA_\theta-\psi_\theta\,\partial_kN}{N},\quad
+\partial_kC=-\re\!\Big(\overline{u}\,\ip{\partial_k\psi_\theta}{r}\Big),\ u=\tfrac{Z}{|Z|}.
+\label{eq:chain}
+\end{equation}
+Only the envelope derivatives $\partial_k e$ change from family to family; $\partial_{f_c}A=j\tfrac{2\pi}{L}d\,A$ and $\partial_cA=j\tfrac{2\pi}{L}d^2A$ are shared.
+
+\section{Neutral seeds}
+\label{sec:seed}
+Call $\eta^\ast$ a \emph{neutral} value of the shape parameters if $e(d;\eta^\ast)=g(d)$, so that $\psi_{(\theta_0,\eta^\ast)}$ is the classical atom for every $\theta_0=(t_c,f_c,\log\Delta t,c)$. The two-width Gaussian $e=\exp(-d^2/2\Delta t(d)^2)$, $\Delta t(d)=\Delta t_L$ for $d<0$ and $\Delta t_R$ otherwise, is neutral at $\Delta t_L=\Delta t_R$; the skew-normal envelope of Sec.~\ref{sec:skew} is neutral at $\alpha=0$. \emph{Diagonal seeding} builds the dictionary at $\eta^\ast$ only and lets the refinement move $\eta$.
+
+\begin{proposition}[scan cost]
+The diagonally seeded dictionary $\mathcal D_{\eta^\ast}=\{\psi_{(\theta_0,\eta^\ast)}:\theta_0\in G_0\}$ equals the classical dictionary atom for atom. Hence the OMP scan, the $|\mathcal D|\times L$ correlation whose share of the wall time grows with the grid, costs exactly what it costs for the classical atom, against $|\mathcal D|\,\prod_i n_{\eta_i}$ for a full grid ($\dictRatioAsym\times$ for the two-width Gaussian and $\dictRatioSkew\times$ for the skew atom at our grids); only the refinement, which is $O(pL)$ per gradient, sees $\eta$.
+\end{proposition}
+
+\begin{proposition}[monotone refinement]
+L-BFGS-B with its line search never increases $C$, so the refined atom is at least as correlated with the residual as its seed, i.e.\ as the classical seed atom. Since $\eta^\ast$ is feasible, the minimum of $C$ over the extended box is no larger than over the classical box; the extended family can only add explained energy per atom, never remove it.
+\end{proposition}
+
+\begin{proposition}[geometry at the seed]
+\label{prop:seed}
+Let $e(d;\alpha)$ be the skew-normal envelope of Sec.~\ref{sec:skew}, $e=g(d)\,\tau(s)$ with $s=\alpha d/(\sqrt2\Delta t)$. At $\alpha=0$: (a) $\partial_\alpha N=0$ and $\partial_\alpha\psi=\sqrt{2/\pi}\,(d/\Delta t)\,\psi$ exactly; (b) $\partial_\alpha\psi$ is orthogonal, in $\re\ip{\cdot}{\cdot}$, to each of $\psi$, $\partial_{\log\Delta t}\psi$, $\partial_{f_c}\psi$ and $\partial_c\psi$; (c) the cost gradient in the new direction is
+\begin{equation}
+\partial_\alpha C\big|_{\alpha=0}=-\sqrt{\tfrac{2}{\pi}}\;\re\Big(\overline{u}\,\big\langle \tfrac{d}{\Delta t}\psi,\,r\big\rangle\Big),
+\label{eq:moment}
+\end{equation}
+the first temporal moment of the residual seen through the matched atom.
+\end{proposition}
+\emph{Proof sketch.} $\partial_\alpha e|_0=\sqrt{2/\pi}\,(d/\Delta t)\,g$ is odd in $d$ while $g$ is even, so $\ip{g}{\partial_\alpha e}=0$ and (a) follows from \eqref{eq:chain}; the first two identities of (b) are odd$\times$even parity; the last two hold because $\partial_{f_c}\psi$ and $\partial_c\psi$ are pure-imaginary multiples of $\psi$ while $\partial_\alpha\psi$ is a real multiple, and $\re(\overline{j x}\,y)=0$ for real $x,y$; (c) substitutes (a) into \eqref{eq:chain}. On the sampled window the identities hold to rounding once the window contains the atom's support: with the released code $|\re\ip{\psi}{\partial_\alpha\psi}|=\gramNormNeutral$, $|\mathrm{corr}(\partial_\alpha\psi,\partial_{f_c}\psi)|<10^{-3}$, and the only surviving coupling is $|\mathrm{corr}(\partial_\alpha\psi,\partial_{t_c}\psi)|=\gramSkewTc$ (Fig.~\ref{fig:atoms}c): a skew looks slightly like a time shift, and nothing else. The same argument gives, for the two-width Gaussian at $\Delta t_L=\Delta t_R$, that the \emph{split} direction $\partial_L-\partial_R$ is norm-neutral and orthogonal to $f_c$, $c$ and the \emph{common-width} direction $\partial_L+\partial_R$, with cost gradient the difference of the residual's second moments on the two flanks; note that $\partial_L$ and $\partial_R$ themselves are not orthogonal after normalisation ($\mathrm{corr}=\gramAsymLR$), because both carry the $-\psi\,\partial N$ term of \eqref{eq:chain}. Away from the seed the metric couples: at $\alpha=1.5$, $|\mathrm{corr}(\partial_{f_c}\psi,\partial_c\psi)|=\gramFcCoffseed$.
+
+Proposition~\ref{prop:seed} is what makes diagonal seeding work: the dictionary settles $(t_c,f_c,\Delta t,c)$; the new direction is decoupled from all of them but $t_c$, its gradient is a generically non-zero moment of the residual, and a gradient method moves along it without disturbing the phase parameters, provided the gradient is \emph{exact}: \eqref{eq:moment} is a small number left by cancelling correlations.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_atoms.pdf}
+\caption{(a) The symmetric Gaussian, two-width asymmetric and skew-normal envelopes. (b) Shape directions at the neutral seed: the skew and split directions are odd, the width direction even. (c) $|\mathrm{corr}(\partial_i\psi,\partial_j\psi)|$, with $\mathrm{corr}(a,b)=\re\ip{a}{b}/(\|a\|\|b\|)$, of the released skew atom at $\alpha=0$, $t_c=256$, $\Delta t=e^{3.5}$, $f_c=20$, $c=2$: the skew row is zero except for a weak $t_c$ coupling.}
+\label{fig:atoms}
+\end{figure}
+
+\section{A skew-normal chirplet with an exact gradient}
+\label{sec:skew}
+The two-width Gaussian has a kink at $t_c$ and two width parameters. The skew-normal kernel \cite{azzalini1985} gives a $C^\infty$ onset/decay asymmetry with one parameter, $e(d;\alpha)=g(d)\,\tau(s)$, $\tau=1+\operatorname{erf}(s)$, $s=\alpha d/(\sqrt2\Delta t)$; $\alpha\to\pm\infty$ gives a half-Gaussian. With $\epsilon(s)=\tfrac{2}{\sqrt\pi}e^{-s^2}$ the envelope derivatives are
+\begin{align}
+\partial_{t_c}e &= \tau\,g\,\tfrac{d}{\Delta t^2}-g\,\epsilon\,\tfrac{\alpha}{\sqrt2\Delta t},\qquad
+\partial_\alpha e = g\,\epsilon\,\tfrac{d}{\sqrt2\Delta t},\nonumber\\
+\partial_{\log\Delta t}e &= \tau\,g\,\tfrac{d^2}{\Delta t^2}-g\,\epsilon\,s,
+\label{eq:skewgrad}
+\end{align}
+and \eqref{eq:chain} completes the five-gradient; every partial is gated against central finite differences in the released tests. With the Newton polish and diagonal seeding of Sec.~\ref{sec:seed} this is ACTv14Skew; its first release, ACTv13Skew, used a numerical gradient. The atom was proposed by a multi-model LLM-guided search that extended the 30-family grammar of \cite{vicol2026mersivity} with new envelope primitives on a synthetic burst bank, in the spirit of FunSearch \cite{funsearch2024}; a blind mutation search over the original grammar recovers the asymmetric family with no oracle (rank 1 of \fsFamilies, $+\blindGain$\% over the classical atom) \cite{vicol2026blind}, so the family choice is a property of the data, not of the proposer.
+
+\textbf{Why the numerical gradient fails.} ACTv13Skew refined the atom with SciPy's finite-difference gradient and never moved an atom off its seed. Atoms are stored in float32, so $C$ carries relative rounding noise $\varepsilon\approx6\times10^{-8}$; a forward difference with step $h$ has error $\le\tfrac h2|C''|+2\varepsilon|C|/h$, and at the library default $h=1.5\times10^{-8}$ the noise term is $\approx8|C|$ per unit parameter, larger than the gradient itself. Fig.~\ref{fig:fd} shows this on a real epoch and its dictionary seed: the default step leaves $|Z|$ at $\fdCostDefault$ (seed $\fdSeedCost$), the corrected step of ACTv13Skew, $h=10^{-6}$, reaches $\fdCostSix$, and only $h\ge10^{-5}$ reaches the analytic optimum $\fdAnalyticCost$ ($+\fdGainAnalytic$\% over the seed). Even then each gradient costs $p{+}1$ atom builds instead of one; Sec.~\ref{sec:exp} measures the price. The reference implementation \cite{kumar2024act} shares the failure: it refines each atom with the same unscaled numerical BFGS on a float32 atom, and on our epochs that refinement moves only \refMovedSixteenB\% (Set B) and \refMovedSixteenC\% (Set C) of atoms off their dictionary seed (median displacement \refMovedMedSixteenB{} grid cells). Keeping its atom in float64 changes nothing (Table~\ref{tab:main}), which we attribute to its FS-scaled parameters (chirp rate in Hz/s) that a unit-step BFGS cannot descend. As shipped, the reference ACT is a raw-dictionary matching pursuit.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.92\columnwidth]{fig_fd.pdf}
+\caption{Correlation $|Z|$ reached by L-BFGS-B from a dictionary seed on a real Muse epoch as a function of the finite-difference step of the numerical refine, against the analytic-gradient refine. The library default step leaves the atom at its seed; the corrected step of the first release, ACTv13Skew ($10^{-6}$), recovers a third of the gain.}
+\label{fig:fd}
+\end{figure}
+
+\section{Experiments}
+\label{sec:exp}
+\textbf{Protocol.} Fixed before the first run (2026-09-11) and reused verbatim. Epochs are 512 samples, zero-mean, unit-$\ell_2$. Seven engines share one real-signal OMP path (Sets B and C add four more, listed below), the same sample-domain grids ($f_c\in[1,80]$ cycles/window, $\log\Delta t\in[1.5,6]$, $c\in[-12,12]$), orders $\{8,16,24,32\}$ with 16 the headline, and are scored by the relative residual norm per epoch, wall seconds, the change of the mean error over epochs relative to the symmetric flagship F0 ($\Delta$err), a paired Wilcoxon test against F0 (ACTv7: analytic gradient, Newton, back-fit), and the six-point held-out bar of \cite{vicol2026mersivity}: $\ge3$\% mean gain at every order, $\ge70$\% of epochs improved, no epoch worse by $>15$\%, $p<0.01$, wall $\le2\times$F0, positive at all orders. Engines: the two-width Gaussian with diagonal seed (\emph{asym-d}, $|\mathcal D|=\dictvNine$) and on its full width grid (\emph{asym-f}, \dictvNineFull); ACTv13Skew, the skew atom refined numerically with $h=10^{-6}$ on its full skew grid (\emph{skew-n}, \dictvThirteen), and the same numerical refine diagonally seeded without Newton (\emph{skew-nd}); ACTv14Skew, the skew atom with the analytic engine, diagonally seeded (\emph{skew-d}, \dictvFourteen) and on the full grid (\emph{skew-f}, \dictvFourteenFull); on Sets B and C also the numerical engine with a step above the float32 floor, $h=10^{-4}$ (\emph{skew-nd$^\star$}), the reference implementation \cite{kumar2024act} as shipped (real cosine atom, plain matching pursuit, numerical BFGS), given F0's dictionary in its units (\emph{ref}), the same with a float64 atom (\emph{ref64}), and F0 with its refinement removed (\emph{F0 seeds only}). \textbf{Sets.} \emph{A}: \nEpochsA{} epochs from \nRecordingsA{} Muse-2/S recordings of three participants (15 of which yield epochs under the gate), gated on timestamp contiguity and ADC rails, never seen by any search (the 2026-09-11 promotion run). \emph{B}: \nEpochsB{} epochs drawn at random from \nGatedB{} gated epochs of \nRecordingsB{} recordings (eight participants) of the consumer-Muse pool whose training split the 2026 family search used; this pool is in-distribution for the asymmetric atom but unseen by the skew atom, which was proposed on synthetic bursts. \emph{C}: \nEpochsC{} epochs of PhysioNet EEGMMIDB \cite{schalk2004bci2000,goldberger2000physionet} read with MNE \cite{gramfort2013mne}: \nSubjectsC{} subjects, both baseline runs (eyes open, eyes closed), channels Fp1, Fz, C3, Cz, C4, Pz, O1, O2, one epoch per subject--run--channel; 64-channel wet EEG at 160\,Hz, so a window is 3.2\,s rather than 2\,s and the grids are unchanged. Sets B and C were run once for this paper with the protocol's seed. Sets A and B are private consumer recordings and are reported by content hash; Set C is public, and the replication script runs on any directory of Muse CSV files.
+
+\begin{table}[t]
+\caption{Reconstruction error at order 16 relative to F0 (mean over epochs; $\ast$: Wilcoxon $p<0.01$; bold: significant improvement) and wall time relative to F0. Rows 1--3 (Sets B, C): the reference implementation as shipped, with a float64 atom, and F0 with refinement removed; underlined: lowest error per set. Set A: 3 participants; B: Muse pool; C: PhysioNet EEGMMIDB.}
+\label{tab:main}
+\centering\scriptsize\setlength{\tabcolsep}{2.2pt}
+\resizebox{\columnwidth}{!}{\input{table_main.tex}}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig_pareto.pdf}
+\caption{Accuracy against cost at order 16 on the three held-out sets, relative to F0 (dictionary sizes in parentheses). Blue: skew-normal (diamonds: ACTv14Skew; triangles: numerical gradient, ACTv13Skew); red: asymmetric Gaussian; open: diagonal seed; filled: full grid.}
+\label{fig:pareto}
+\end{figure*}
+
+\textbf{Results.} Table~\ref{tab:main} and Fig.~\ref{fig:pareto} give the headline; Fig.~\ref{fig:paired} the paired per-epoch distributions on the two sets run for this paper. Three comparisons isolate the three ingredients.
+
+\emph{Engine (same atom, same dictionary).} skew-f against skew-n is the analytic gradient against the numerical one on the identical \dictvThirteen-atom dictionary. Across orders the numerical engine is $\numWorseLoA$--$\numWorseHiA$\% worse and $\numSlowLoA$--$\numSlowHiA\times$ slower on Set A, $\numWorseLoB$--$\numWorseHiB$\% and $\numSlowLoB$--$\numSlowHiB\times$ on B, $\numWorseLoC$--$\numWorseHiC$\% and $\numSlowLoC$--$\numSlowHiC\times$ on C. At the diagonal seed (skew-d vs skew-nd, \dictvFourteen{} atoms) the analytic engine is $\fdWorseLoAll$--$\fdWorseHiAll$\% better at $\fdSlowLoAll$--$\fdSlowHiAll\times$ the speed. Given the step it needs, $h=10^{-4}$ (skew-nd$^\star$), the numerical engine closes most of the gap, ending $\dvFourteenFDXvsvFourteenSixteenB$\% (B) and $\dvFourteenFDXvsvFourteenSixteenC$\% (C) behind the analytic one at order 16 ($p\le\pvFourteenFDXvsvFourteenSixteenC$), but remains $\wrvFourteenFDXvsvFourteenSixteenC$--$\wrvFourteenFDXvsvFourteenSixteenB\times$ slower: most of the accuracy loss was the step; the cost is intrinsic.
+
+\emph{Against the reference implementation.} On the identical dictionary the reference ACT ends $\dRefSixteenB$\% (B) and $\dRefSixteenC$\% (C) above F0 at order 16; F0 with its refinement removed ends $\dFzeroNoRefSixteenB$\% and $\dFzeroNoRefSixteenC$\% above, so the refinement is most of the gap, and the complex atom with its orthogonal re-fit is the rest ($\gainFzeroNoRefvsRefSixteenB$\% and $\gainFzeroNoRefvsRefSixteenC$\% of the reference's error). Equivalently, F0 reconstructs $\gainFzerovsRefSixteenB$\% (B) and $\gainFzerovsRefSixteenC$\% (C) better than the reference at order 16 and $\gainFzerovsRefThirtyTwoB$\% and $\gainFzerovsRefThirtyTwoC$\% at order 32, skew-d $\gainvFourteenvsRefSixteenB$\% and $\gainvFourteenvsRefSixteenC$\% at order 16 (every epoch improved, $p=\pFzerovsRefSixteenC$). Our complex atom carries two real coefficients (cosine and sine phase) where the reference's real atom carries one; at equal coefficient count (F0 at order 8 against the reference at order 16) F0 is still $\FzeroEqCoefEightB$\% (B) and $\FzeroEqCoefEightC$\% (C) better. The reference is $\speedRefSixteenB$--$\speedRefSixteenC\times$ faster because it does no refinement.
+
+\emph{Seeding (same atom, same engine).} Diagonally seeded, both richer atoms beat F0 on every set at $1.2$--$1.4\times$ its wall (order-16 error change: asym-d $\dvNineSixteenA$\% on A, $\dvNineSixteenB$\% on B, $\dvNineSixteenC$\% on C; skew-d $\dvFourteenSixteenA$\%, $\dvFourteenSixteenB$\%, $\dvFourteenSixteenC$\%; $p\le\pvFourteenSixteenA$, $\pvFourteenSixteenB$, $\pvFourteenSixteenC$), and on the Set-B pool the asymmetric atom's 2026 gain is reproduced in size ($\dvNineThirtyTwoB$\% at order 32 against $+\shipNineThirtyTwo$\% then). Whether the shape \emph{grid} is worth its $\dictRatioAsym$--$\dictRatioSkew\times$ scan is data-dependent. On Set A ACTv14Skew on the full skew grid is the best engine in the lineage: $\dvFourteenFullSixteenA$\% ($p=\pvFourteenFullSixteenA$, \impvFourteenFullSixteenA\% of epochs improved) at $\wrvFourteenFullSixteenA\times$ F0's wall, $\skewVsAsymAbsLoA$--$\skewVsAsymAbsHiA$\% below the asymmetric atom on \emph{its} full grid at every order ($p\le\skewVsAsymPHiA$), and $\dvFourteenFullvsvFourteenSixteenA$\% against its own diagonal seed. On Sets B and C the grid's gain over its own diagonal seed is small and grows with order: $\dvFourteenFullvsvFourteenSixteenB$\% (B) and $\dvFourteenFullvsvFourteenSixteenC$\% (C) at order 16 ($p=\pvFourteenFullvsvFourteenSixteenB$, $\pvFourteenFullvsvFourteenSixteenC$), $\dvFourteenFullvsvFourteenThirtyTwoB$\% and $\dvFourteenFullvsvFourteenThirtyTwoC$\% at order 32 ($p\le\pvFourteenFullvsvFourteenThirtyTwoB$), and against asym-f $\dvFourteenFullvsvNineFullSixteenB$\% and $\dvFourteenFullvsvNineFullSixteenC$\% at order 16 ($p=\pvFourteenFullvsvNineFullSixteenB$, $\pvFourteenFullvsvNineFullSixteenC$). The grid's extra atoms are strongly skewed seeds; how much a greedy pursuit profits from them depends on the data, and the neutral seed captures most of the gain at a fraction of the scan.
+
+\emph{Atom (same seeds, same engine).} At equal diagonal seeds the skew atom ties the two-width Gaussian at every order on the two Muse sets ($|\Delta|\le\tieAbsHiA$\%, $p\ge\tiePLoA$ on A; $\le\tieAbsHiB$\%, $p\ge\tiePLoB$ on B); on the PhysioNet set the two-width atom is slightly \emph{better} at low orders ($\dvFourteenvsvNineEightC$\% and $\dvFourteenvsvNineSixteenC$\% at orders 8 and 16, $p\le\pvFourteenvsvNineSixteenC$) and tied above ($p\ge\pvFourteenvsvNineThirtyTwoC$). The synthetic-bank claim that skew beats asymmetric at matched parameter count did \emph{not} replicate on real EEG.
+
+\emph{The bar.} No engine passes all six points on any set. On Set A skew-f fails only the no-regression clause (worst epoch $\worstvFourteenFullSixteenA$\% at order 16); on Sets B and C every engine fails that clause and the 3\%-at-every-order clause: order-8 gains are small, and both sets contain epochs on which any richer atom's greedy path regresses by 20--60\%. The atoms are improvements with a stated failure mode, not unconditional successors; the Set-A gains are smaller than the 2026 paper's $+\ladderNine$\% on its own split, as replication on other heads should show.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_paired.pdf}
+\caption{Per-epoch error change against F0 at order 16 (violin; bar: median; number: share of epochs improved) on the two sets with per-epoch records.}
+\label{fig:paired}
+\end{figure}
+
+\textbf{Cross-domain check on LIGO strain.} On the whitened Hanford strain of GW190521 and GW150914 \cite{vicol2026gw}, the noise-controlled figure of merit is the gap between the $K$-atom energy ratio $R^2$ on the event window and on nine signal-free windows, since band-limited noise is itself chirplet-compressible \cite{chassande2010chirplet}. One refined symmetric chirplet captures $R^2=\gwOne$ on GW190521 against $\gwBrute$ for a template-bank chirplet ($\gwFactor\times$); the same gap selects the family (Fig.~\ref{fig:gw}): the asymmetric \emph{envelope} widens the single-atom gap on the short, time-asymmetric merger ($\gwGapSym\to\gwGapAsym$) while richer phases only fit noise there, whereas on the long accelerating inspiral the fully asymmetric \emph{phase} lifts $R^2$ from $\gwSigSym$ to $\gwSigFull$ with the noise-only $R^2$ at $\gwNoiseFull$, a gap of $\gwGapFull$ against $\gwGapSymNine$ ($+\gwFullGainPct$\%).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_gw.pdf}
+\caption{Signal-minus-noise gap against atom count for the symmetric atom and the best neutral-seed family on each event (single control window; bars at $K=1,3$: mean $\pm$ std over nine off-source windows).}
+\label{fig:gw}
+\end{figure}
+
+\section{Conclusion}
+A richer chirplet atom costs nothing at the dictionary scan when it has a neutral setting; at that seed the new shape direction is decoupled from everything but the centre time and its gradient is a small moment of the residual, which is why the gradient must be exact; we give it for a new skew-normal chirplet, ACTv14Skew. Across \nEpochsA{}+\nEpochsB{}+\nEpochsC{} held-out epochs of three kinds the exact gradient is load-bearing (a numerical one on the same atom and dictionary is $\numSlowLoAll$--$\numSlowHiAll\times$ slower and $\numWorseLoAll$--$\numWorseHiAll$\% worse); the flagship reconstructs $\gainFzerovsRefSixteenC$--$\gainFzerovsRefSixteenB$\% better than the reference open-source ACT on the identical dictionary, mostly through the refinement the reference's BFGS never performs; the diagonally seeded ACTv14Skew beats the classical atom on every set at $1.3\times$ its cost and matches the asymmetric Gaussian to within $\tieAbsHiC$\%; and the shape grid pays substantially on one set, marginally on two. The same gap-based rule selects the atom family on gravitational-wave strain.
+
+\section{Acknowledgments}
+We thank Nishant Kumar for the open-source ACT \cite{kumar2024act} this lineage started from.
+
+\bibliographystyle{IEEEbib}
+\bibliography{refs}
+\end{document}
